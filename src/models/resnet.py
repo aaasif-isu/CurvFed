@@ -1,4 +1,4 @@
-"""Complete ResNet-18 architecture for standard Federated Learning on CIFAR-10 and MNIST."""
+"""ResNet-18 architecture with uniform `.base` / `.classifier` split for image classification."""
 
 import math
 import torch
@@ -21,24 +21,13 @@ class Baseblock(nn.Module):
         res = x
         output = F.relu(self.bn1(self.conv1(x)))
         output = self.bn2(self.conv2(output))
-
         if self.dim_change is not None:
             res = self.dim_change(res)
-
-        output = output + res
-        return F.relu(output)
+        return F.relu(output + res)
 
 
-class ResNet18(nn.Module):
-    """Complete ResNet-18 model for image classification."""
-
-    def __init__(
-        self,
-        input_channels: int = 3,
-        num_classes: int = 10,
-        block=Baseblock,
-        num_layers=None,
-    ):
+class ResNet18Backbone(nn.Module):
+    def __init__(self, input_channels: int = 3, block=Baseblock, num_layers=None):
         super().__init__()
         if num_layers is None:
             num_layers = [2, 2, 2]
@@ -68,7 +57,39 @@ class ResNet18(nn.Module):
         self.layer5 = self._layer(block, 256, num_layers[1], stride=2)
         self.layer6 = self._layer(block, 512, num_layers[2], stride=2)
         self.averagePool = nn.AdaptiveAvgPool2d((1, 1))
-        self.fc = nn.Linear(512 * block.expansion, num_classes)
+        self.feat_dim = 512 * block.expansion
+
+    def _layer(self, block, planes: int, num_layers: int, stride: int = 2) -> nn.Sequential:
+        dim_change = None
+        if stride != 1 or planes != self.input_planes * block.expansion:
+            dim_change = nn.Sequential(
+                nn.Conv2d(self.input_planes, planes * block.expansion, kernel_size=1, stride=stride),
+                nn.BatchNorm2d(planes * block.expansion),
+            )
+        layers = [block(self.input_planes, planes, stride=stride, dim_change=dim_change)]
+        self.input_planes = planes * block.expansion
+        for _ in range(1, num_layers):
+            layers.append(block(self.input_planes, planes))
+            self.input_planes = planes * block.expansion
+        return nn.Sequential(*layers)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        res1 = F.relu(self.layer1(x))
+        res2 = F.relu(self.layer2(res1) + res1)
+        x3 = F.relu(self.layer3(res2) + res2)
+        x4 = self.layer4(x3)
+        x5 = self.layer5(x4)
+        x6 = self.layer6(x5)
+        return torch.flatten(self.averagePool(x6), 1)
+
+
+class ResNet18(nn.Module):
+    """Complete ResNet-18 model exposing `.base` and `.classifier`."""
+
+    def __init__(self, input_channels: int = 3, num_classes: int = 10):
+        super().__init__()
+        self.base = ResNet18Backbone(input_channels=input_channels)
+        self.classifier = nn.Linear(self.base.feat_dim, num_classes)
 
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
@@ -78,47 +99,7 @@ class ResNet18(nn.Module):
                 m.weight.data.fill_(1)
                 m.bias.data.zero_()
 
-    def _layer(self, block, planes: int, num_layers: int, stride: int = 2) -> nn.Sequential:
-        dim_change = None
-        if stride != 1 or planes != self.input_planes * block.expansion:
-            dim_change = nn.Sequential(
-                nn.Conv2d(
-                    self.input_planes,
-                    planes * block.expansion,
-                    kernel_size=1,
-                    stride=stride,
-                ),
-                nn.BatchNorm2d(planes * block.expansion),
-            )
-        layers = [
-            block(self.input_planes, planes, stride=stride, dim_change=dim_change)
-        ]
-        self.input_planes = planes * block.expansion
-        for _ in range(1, num_layers):
-            layers.append(block(self.input_planes, planes))
-            self.input_planes = planes * block.expansion
-        return nn.Sequential(*layers)
-
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        res1 = F.relu(self.layer1(x))
-        out1 = self.layer2(res1) + res1
-        res2 = F.relu(out1)
+        return self.classifier(self.base(x))
 
-        out2 = self.layer3(res2) + res2
-        x3 = F.relu(out2)
-
-        x4 = self.layer4(x3)
-        x5 = self.layer5(x4)
-        x6 = self.layer6(x5)
-
-        x7 = self.averagePool(x6)
-        x8 = torch.flatten(x7, 1)
-        return self.fc(x8)
-
-
-def build_resnet18(config) -> ResNet18:
-    return ResNet18(
-        input_channels=config.input_channels,
-        num_classes=config.num_classes,
-    )
 

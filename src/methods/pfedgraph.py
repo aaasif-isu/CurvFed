@@ -3,14 +3,64 @@
 Reference: https://github.com/MediaBrain-SJTU/pFedGraph (`pfedgraph_cosine/utils.py`).
 """
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import cvxpy as cp
 import numpy as np
 import torch
+from torch import nn
+from torch.utils.data import DataLoader
 
-from ..core.train_utils import weighted_average
-from .chi2_ot import aggregate_with_local_bn, vectorized_aggregate_models
+from .common import (
+    make_optimizer,
+    vectorized_aggregate_models,
+)
+
+
+def train_client_pfedgraph_epochs(
+    net: nn.Module,
+    loader: DataLoader,
+    device: torch.device,
+    epochs: int,
+    optimizer_name: str = "sgd",
+    lr: float = 0.01,
+    momentum: float = 0.9,
+    weight_decay: float = 1e-5,
+    cluster_vec: Optional[torch.Tensor] = None,
+    lam: float = 0.01,
+) -> Tuple[dict, int]:
+    """Local client update for pFedGraph with cosine similarity guidance toward aggregated model."""
+    net.train()
+    opt = make_optimizer(
+        filter(lambda p: p.requires_grad, net.parameters()),
+        optimizer_name=optimizer_name,
+        lr=lr,
+        momentum=momentum,
+        weight_decay=weight_decay,
+    )
+    criterion = nn.CrossEntropyLoss()
+    non_blocking = device.type == "cuda"
+    c_vec = cluster_vec.to(device, non_blocking=non_blocking) if cluster_vec is not None else None
+    steps = 0
+
+    for _ in range(int(epochs)):
+        for x, y in loader:
+            x = x.to(device, non_blocking=non_blocking)
+            y = y.to(device, non_blocking=non_blocking, dtype=torch.int64)
+            opt.zero_grad()
+            loss = criterion(net(x), y)
+            if c_vec is not None and float(lam) > 0.0:
+                flat_p = torch.cat([p.reshape(-1) for p in net.parameters() if p.requires_grad])
+                # Negative cosine similarity regularization toward peer-aggregated direction
+                loss = loss - float(lam) * torch.dot(c_vec, flat_p) / torch.clamp(
+                    torch.linalg.norm(flat_p), min=1e-12
+                )
+            loss.backward()
+            opt.step()
+            steps += 1
+
+    state_cpu = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
+    return state_cpu, steps
 
 
 def compute_pfedgraph_cosine_diff(

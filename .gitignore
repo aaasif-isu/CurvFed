@@ -1,48 +1,22 @@
 __pycache__/
 *.pyc
 
-# environments
+# Virtual environments
 curvfed_env/
 curvfed/
+.venv/
 
-# datasets
+# Datasets and experiment outputs
 /data/
-HAM10000/
-MNIST/
+results/
 
-# training artifacts
-smashed/
-distrib/
-
-# model weights
+# Model checkpoints & logs
 *.pt
 *.pth
-
-# logs
-*.txt
 *.log
 logs/
 
-# result files
-*.npy
-*.xlsx
-*.json
-*.png
-
-# Mac / system files
+# OS / editor artifacts
 .DS_Store
-curvfed/
+.pytest_cache/
 
-# Virtual environment
-curvfed/
-
-# Experiment results
-results/
-100_Clients_Results/
-10_Clients_Results/
-IID_Results_100_clients/
-Old_Results/
-
-# Python cache
-__pycache__/
-*.pyc

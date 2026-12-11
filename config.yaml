@@ -1,172 +1,181 @@
 # =====================================================================
-# CurvFed Single Experiment Configuration (config.yaml)
+# CurvFed Unified Experiment Configuration
+# Run:
+#   ./curvfed/bin/python run.py
+#   ./curvfed/bin/python run.py --dry-run
+#
+# Sweep Rules:
+#   - Experiment and method-specific parameters below accept a single
+#     scalar value OR a YAML list (e.g. `seed: [42, 43, 44]`).
+#   - Method-specific parameter sweeps ONLY expand for methods that
+#     actually depend on that parameter block.
+#   - `execution.checkpoint_rounds` and `execution.save_matrix_rounds`
+#     are ordinary lists of round numbers for a single run (not sweeps).
 # =====================================================================
-# Run with:
-#   python run.py
-# =====================================================================
 
-# Select one preset from `experiments` below (or set to "none" / "" to use base keys only):
-# Valid presets:
-#   debug, fedavg_debug, pfedccg_debug, fedavg, local_only, pfedccg,
-#   tca_decoupled, tca_local, tca_vs0.01, tca_vs0.1, tca_vs10,
-#   tca_feedback_uncal, tca_feedback_cal
-experiment: "fedavg_debug"
+# 1. Methods to execute
+# Standard & split-head baselines:
+#   local_only, fedavg, fedavg_ft, fedprox_ft, fedrep, fedrod
+# Continuous graph & hypernetwork PFL baselines:
+#   fedamp, pfedgraph, graphrx, fedaghn, pfedccg_js, pfedccg_cos
+# Clustered & coalition FL baselines:
+#   cfl, fedcollab, fedgwc, cflgp
+# Classifier-collaboration PFL baselines:
+#   pfedcs, fedpac
+# Research & post-hoc controls:
+#   balanced_plus_local_prior, gcdc_js, gcdc_js_prior_corrected
 
-# ---------------------------------------------------------------------
-# Base Experiment Knobs (overridden by the selected preset above)
-# ---------------------------------------------------------------------
-method: "tca"               # "fedavg" ("baseline"), "local_only", "pfedccg", or "tca"
+method:
+  # Standard & split-head published baselines
+  - "local_only"                  # Local training without collaboration
+  - "fedavg"                      # Standard federated averaging (AISTATS 2017)
+  - "fedavg_ft"                   # FedAvg with local fine-tuning
+  - "fedprox_ft"                  # FedProx + local fine-tuning (MLSys 2020)
+  - "fedrep"                      # Shared representation, local classifier (ICML 2021)
+  - "fedrod"                      # Generic + personalized two-head learning (ICLR 2022)
 
-dataset: "cifar10"          # "cifar10", "mnist", "shakespeare"
-model: "resnet18"           # "resnet18", "smallcnn", "charlstm"
+  # Continuous graph & hypernetwork published baselines
+  # - "fedamp"                      # Attentive message passing; standard or heuristic (AAAI 2021)
+  - "pfedgraph"                   # Graph-based personalized FL (ICML 2023)
+  # - "graphrx"                     # Domain-adaptation SOCP graph collaboration (INFOCOM 2025)
+  # - "fedaghn"                     # Attentive graph hypernetworks for PFL (KBS 2025)
+  - "pfedccg_js"                  # pFedCCG with JS similarity (ICML 2026)
+  # - "pfedccg_cos"                 # pFedCCG with cosine similarity (ICML 2026)
 
-num_users: 10               # Total number of clients
-frac: 1.0                   # Active client fraction per round (0 < frac <= 1.0)
-alpha: 0.1                  # Dirichlet non-IID concentration (e.g. 0.1, 0.5, 1.0, or 999999 for IID)
-seed: 42                    # Random seed
+  # Clustered & coalition published baselines
+  # - "cfl"                         # Clustered FL via recursive cosine bi-partitioning (TNNLS 2020)
+  # - "fedcollab"                   # Pairwise discriminator + discrete coalition optimization (ICML 2023)
+  # - "cflgp"                       # Clustered FL via gradient-based partitioning (ICML 2024)
+  # - "fedgwc"                      # Federated Gaussian Weighting Clustering (ICML 2025)
 
-global_rounds: 20           # Number of global training rounds
-local_epochs: 1             # Number of local epochs per client per round
-lr: 0.0001                  # Learning rate
+  # Classifier-collaboration published baselines
+  # - "fedpac"                      # Feature alignment + QP classifier collaboration (ICLR 2023)
+  # - "pfedcs"                      # GMM + distance-constrained classifier collaboration (AAAI 2025)
 
-batch_size: 256             # Batch size
+  # Control and ablation methods
+  # - "balanced_plus_local_prior"   # Balanced Softmax + local prior, without graph or residual head
+  # - "gcdc_js"                     # Our method without prior correction
 
-save_excel: true
-max_samples_per_client: null
-max_test_samples: null
+  # Our current research method
+  - "gcdc_js_prior_corrected"     # GCDC with post-hoc prior correction
 
-# TCA parameters (algorithm-specific)
-tca:
-  mode: "decoupled"         # "decoupled" or "feedback"
-  cost: "update"            # "update" (pairwise model-update Euclidean distance)
-  marginal: "hard"          # "hard", "unbalanced", or "none"
-  tau: 1.0                  # KL penalty weight when marginal: "unbalanced"
-  var_scale: 1.0            # Per-client variance weight scale: v_k = var_scale * mean(n) / n_k
-  calibrate: false          # true or false (lazy_calibrate in feedback mode)
-  kappa_target: "auto"      # "auto" (= mean kappa of uncalibrated plan) or float
+# 2. Dataset & Heterogeneity (paper-faithful pFedCCG ICML 2026 defaults)
+dataset: "cifar10"                  # "cifar10", "cifar100", "mnist", "fashion_mnist"
+data_root: "data"
+partition: "capped_dirichlet"       # "capped_dirichlet", "dirichlet", or "iid"
+beta: 0.2                           # Dirichlet concentration (> 0), e.g. 0.2 or [0.1, 0.2, 0.5]
+train_val_ratio: 0.8                # Client training split fraction in (0, 1] (0.8 = official 80/20 split)
 
-# pFedCCG parameters (algorithm-specific, ICML 2026 reference defaults)
-pfedccg:
-  alpha_base: 0.2           # Base collaboration strength in alpha(t) = alpha_base + alpha_amp / (1 + exp((tau0 - t) / tau_scale))
-  alpha_amp: 0.2            # Sigmoid amplitude for collaboration strength schedule
-  tau0: 25.0                # Sigmoid midpoint round index (0-indexed now_time)
-  tau_scale: 7.0            # Sigmoid temperature / round scale
-  max_iters: 2000           # Max projected gradient iterations in optimize_W_l2
-  proj_iters: 5             # Alternating C1/C2 projection steps per iteration
-  tol: 1.0e-10              # Relative Frobenius convergence tolerance in optimize_W_l2
+# 3. Federated System & Optimization
+model: "resnet10_gn"                # "resnet10_gn", "resnet18", "smallcnn"
+num_users: 50
+frac: 1.0                           # Active client fraction (1.0 required for graph & decoupled-head methods)
+comm_rounds: 50
+local_epochs: 10
+batch_size: 64
+optimizer: "sgd"                    # "sgd" or "adam"
+lr: 0.01
+momentum: 0.9
+weight_decay: 1.0e-5
+seed: 42
 
+# 4. Method-Specific Hyperparameters (only expanded for relevant methods)
+pfedccg:                            # Used by: pfedccg_js, pfedccg_cos, gcdc_js, gcdc_js_prior_corrected
+  alpha_base: 0.2
+  alpha_amp: 0.2
+  tau0: 25.0
+  tau_scale: 7.0
+  max_iters: 2000
+  proj_iters: 5
+  tol: 1.0e-10
 
-# ---------------------------------------------------------------------
-# Named Experiment Presets (deep-merged over the base keys above)
-# ---------------------------------------------------------------------
-experiments:
-  debug:
-    dataset: "mnist"
-    model: "smallcnn"
-    num_users: 4
-    frac: 1.0
-    global_rounds: 2
-    batch_size: 64
-    lr: 0.001
-    max_samples_per_client: 512
-    max_test_samples: 1024
-    smoke_test: true
-    method: "tca"
+gcdc:                               # Used by: gcdc_js_prior_corrected, balanced_plus_local_prior
+  prior_epsilon: 0.1                # Laplace smoothing epsilon (> 0)
+  prior_tau: 1.0                    # Log-prior calibration temperature tau (>= 0)
 
-  fedavg_debug:
-    method: "fedavg"
-    dataset: "mnist"
-    model: "smallcnn"
-    num_users: 4
-    frac: 1.0
-    global_rounds: 2
-    batch_size: 64
-    lr: 0.001
-    max_samples_per_client: 512
-    max_test_samples: 1024
-    smoke_test: true
+pfedgraph:                          # Used by: pfedgraph
+  alpha: 0.8
+  lam: 0.01
 
-  fedavg:
-    method: "fedavg"
+fedavg_ft:                          # Used by: fedavg_ft
+  ft_epochs: 1
 
-  local_only:
-    method: "local_only"
+fedprox_ft:                         # Used by: fedprox_ft (Li et al., MLSys 2020)
+  mu: 0.01                          # Proximal regularization strength (>= 0)
+  ft_epochs: 1                      # Local fine-tuning epochs at evaluation
 
-  pfedccg:
-    method: "pfedccg"
-    pfedccg:
-      alpha_base: 0.2
-      alpha_amp: 0.2
-      tau0: 25.0
-      tau_scale: 7.0
-      max_iters: 2000
-      proj_iters: 5
-      tol: 1.0e-10
+fedamp:                             # Used by: fedamp (Huang et al., AAAI 2021)
+  variant: "standard"               # "standard" (Eq. 5 Gaussian attention) or "heuristic" (Eq. 8 HeurFedAMP cosine)
+  alpha_k: 0.01                     # Server step size (> 0; alpha_k <= sigma/N satisfies Theorem 1 convexity)
+  lam: 0.01                         # Proximal weight (>= 0; lam / alpha_k = 1.0 gives smooth guidance gradient)
+  sigma: 1.0                        # Kernel bandwidth (standard) or cosine temperature (heuristic)
+  self_weight: 0.5                  # Self-attention weight xi_ii in [0, 1] for variant="heuristic"
 
-  pfedccg_debug:
-    method: "pfedccg"
-    dataset: "mnist"
-    model: "smallcnn"
-    num_users: 4
-    frac: 1.0
-    global_rounds: 2
-    batch_size: 64
-    lr: 0.001
-    max_samples_per_client: 512
-    max_test_samples: 1024
-    smoke_test: true
-    pfedccg:
-      alpha_base: 0.2
-      alpha_amp: 0.2
-      tau0: 25.0
-      tau_scale: 7.0
-      max_iters: 2000
-      proj_iters: 5
-      tol: 1.0e-10
+cfl:                                # Used by: cfl (Sattler et al., IEEE TNNLS 2020)
+  eps_1: 0.4                        # Cluster mean update L2 norm threshold for stationarity
+  eps_2: 1.6                        # Cluster max client update L2 norm threshold for heterogeneity split
+  split_warmup_rounds: 20           # Minimum communication round before recursive bi-partitioning
 
-  tca_decoupled:
+fedcollab:                          # Used by: fedcollab (Bao et al., ICML 2023; baowenxuan/FedCollab)
+  c_gen: 10.0                       # Generalization-vs-shift trade-off C (official label/feature-shift default: 10.0)
+  disc_type: "C"                    # "C" (joint (x, y) discriminator) or "H" (feature-only discriminator)
+  disc_model: "mlp"                 # "mlp" (official 200-unit MLPDivergenceEstimator) or "linear"
+  disc_rounds: 100                  # Pairwise 2-client federated discriminator rounds per client pair
+  disc_iters: 1                     # Local SGD steps per discriminator round
+  disc_batch_size: 32               # Minibatch size for discriminator updates
+  disc_lr: 0.01                     # Discriminator SGD learning rate
+  eval_rounds: 10                   # Validation interval during pairwise discriminator training
+  early_stop: 10                    # Early-stop patience in evaluation intervals (0 = disabled)
+  use_valid: true                   # Stratified local train/valid split for unbiased discrepancy estimation
+  solver_restarts: 100              # Random restarts for discrete coordinate-descent coalition solver
 
-    method: "tca"
-    tca:
-      mode: "decoupled"
-      cost: "update"
-      marginal: "hard"
+graphrx:                            # Used by: graphrx (Wang et al., IEEE INFOCOM 2025)
+  hyper_c: 0.6                      # SOCP variance-vs-shift weight c (>= 0)
+  dist_metric: "l2"                 # "l2", "cosine", or "l1" pairwise update distance
+  directed_graph: true              # true = asymmetric row-wise SOCP; false = symmetric graph SOCP
 
-  tca_local:
-    method: "tca"
-    tca:
-      mode: "decoupled"
-      marginal: "none"
-      var_scale: 1.0e-6
+fedgwc:                             # Used by: fedgwc (Licciardi et al., ICML 2025; paper-faithful full participation)
+  interaction_alpha: 0.1            # Robbins-Monro EMA step alpha in (0, 1) (Paper Appendix F default: 0.1)
+  rbf_beta: 1.0                     # RBF kernel spread beta > 0 on row-wise Unbiased Perception Vectors (Eq. 4)
+  epsilon: 1.0e-3                   # Interaction matrix MSE convergence threshold for spectral splitting
+  max_clusters: 5                   # Maximum sub-clusters n_max tested per split (Algorithm 1)
+  min_cluster_size: 2               # Minimum clients per sub-cluster to prevent degenerate singletons
+  aggregation: "fedavg"             # "fedavg" (official repo default) or "gaussian_weighted"
 
-  tca_vs0.01:
-    method: "tca"
-    tca:
-      mode: "decoupled"
-      var_scale: 0.01
+cflgp:                              # Used by: cflgp (Kim et al., ICML 2024)
+  num_clusters: 4                   # Number of cluster models M (>= 2)
+  clustering_period: 2              # Probe & SVD/K-Means re-clustering period in rounds
+  clustering_stop_round: 40         # Round after which cluster assignments freeze
+  last_layer_only: true             # Probe classifier gradient (official main.py default) vs random projection
+  compression_ratio: 100            # Random coordinate compression factor when last_layer_only=false
+  unknown_k: false                  # Estimate active cluster count via Silhouette score after warmup_rounds
+  warmup_rounds: 10                 # Warmup rounds before unknown_k estimation
+  max_clusters: 6                   # Upper bound on candidate k when unknown_k=true
 
-  tca_vs0.1:
-    method: "tca"
-    tca:
-      mode: "decoupled"
-      var_scale: 0.1
+pfedcs:                             # Used by: pfedcs (Wu et al., AAAI 2025)
+  lam: 0.5                          # DCA similarity-vs-sample-size balance lambda in [0, 1] (Eq. 7)
+  kl_weight: 1.0                    # Teacher-to-local KL distillation weight mu >= 0 (Eq. 12)
+  ft_epochs: 1                      # Frozen-backbone fine-tuning epochs rho on customized teacher head
 
-  tca_vs10:
-    method: "tca"
-    tca:
-      mode: "decoupled"
-      var_scale: 10.0
+fedaghn:                            # Used by: fedaghn (Song et al., Knowledge-Based Systems 2025)
+  hn_lr: 0.005                      # Per-client hypernetwork SGD learning rate
+  beta_init: 0.5                    # Initial layer-wise cosine attention temperature beta
+  gamma_init: 0.03                  # Initial layer-wise self-weight gamma
+  gamma_threshold: 0.0              # Lower clamp bound on gamma (>= 0)
 
-  tca_feedback_uncal:
-    method: "tca"
-    tca:
-      mode: "feedback"
-      calibrate: false
+fedpac:                             # Used by: fedpac (Xu et al., ICLR 2023)
+  lam: 1.0                          # Global class-prototype alignment MSE weight (>= 0)
+  head_epochs: 1                    # Frozen-backbone local classifier epochs before body update
+  head_lr: 0.1                      # Learning rate for Phase-1 local classifier update
 
-  tca_feedback_cal:
-    method: "tca"
-    tca:
-      mode: "feedback"
-      calibrate: true
-
-
+# 5. Runtime Execution & Checkpoint Controls (never expanded as sweeps)
+execution:
+  output_root: "results/runs"
+  device: "auto"                    # "auto", "cuda", or "cpu"
+  num_threads: 4
+  eval_every: 1                     # Evaluate every N rounds (1 = exact running-best tracking)
+  checkpoint_every: 1               # Save rolling `latest.pt` every K rounds (1 = safe Slurm timeout recovery; 0 = off)
+  checkpoint_rounds: []             # Ordinary list of milestone rounds to persist, e.g. [25, 50] or []
+  save_matrix_rounds: [1, 5, 10, 15, 25, 50]
+  skip_completed: true              # Skip runs with verified COMPLETED marker and matching config
+  auto_resume: true                 # Resume incomplete runs automatically when checkpoints exist

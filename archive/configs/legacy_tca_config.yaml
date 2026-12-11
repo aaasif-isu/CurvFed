@@ -1,0 +1,172 @@
+# =====================================================================
+# CurvFed Single Experiment Configuration (config.yaml)
+# =====================================================================
+# Run with:
+#   python run.py
+# =====================================================================
+
+# Select one preset from `experiments` below (or set to "none" / "" to use base keys only):
+# Valid presets:
+#   debug, fedavg_debug, pfedccg_debug, fedavg, local_only, pfedccg,
+#   tca_decoupled, tca_local, tca_vs0.01, tca_vs0.1, tca_vs10,
+#   tca_feedback_uncal, tca_feedback_cal
+experiment: "fedavg_debug"
+
+# ---------------------------------------------------------------------
+# Base Experiment Knobs (overridden by the selected preset above)
+# ---------------------------------------------------------------------
+method: "tca"               # "fedavg" ("baseline"), "local_only", "pfedccg", or "tca"
+
+dataset: "cifar10"          # "cifar10", "mnist", "shakespeare"
+model: "resnet18"           # "resnet18", "smallcnn", "charlstm"
+
+num_users: 10               # Total number of clients
+frac: 1.0                   # Active client fraction per round (0 < frac <= 1.0)
+alpha: 0.1                  # Dirichlet non-IID concentration (e.g. 0.1, 0.5, 1.0, or 999999 for IID)
+seed: 42                    # Random seed
+
+global_rounds: 20           # Number of global training rounds
+local_epochs: 1             # Number of local epochs per client per round
+lr: 0.0001                  # Learning rate
+
+batch_size: 256             # Batch size
+
+save_excel: true
+max_samples_per_client: null
+max_test_samples: null
+
+# TCA parameters (algorithm-specific)
+tca:
+  mode: "decoupled"         # "decoupled" or "feedback"
+  cost: "update"            # "update" (pairwise model-update Euclidean distance)
+  marginal: "hard"          # "hard", "unbalanced", or "none"
+  tau: 1.0                  # KL penalty weight when marginal: "unbalanced"
+  var_scale: 1.0            # Per-client variance weight scale: v_k = var_scale * mean(n) / n_k
+  calibrate: false          # true or false (lazy_calibrate in feedback mode)
+  kappa_target: "auto"      # "auto" (= mean kappa of uncalibrated plan) or float
+
+# pFedCCG parameters (algorithm-specific, ICML 2026 reference defaults)
+pfedccg:
+  alpha_base: 0.2           # Base collaboration strength in alpha(t) = alpha_base + alpha_amp / (1 + exp((tau0 - t) / tau_scale))
+  alpha_amp: 0.2            # Sigmoid amplitude for collaboration strength schedule
+  tau0: 25.0                # Sigmoid midpoint round index (0-indexed now_time)
+  tau_scale: 7.0            # Sigmoid temperature / round scale
+  max_iters: 2000           # Max projected gradient iterations in optimize_W_l2
+  proj_iters: 5             # Alternating C1/C2 projection steps per iteration
+  tol: 1.0e-10              # Relative Frobenius convergence tolerance in optimize_W_l2
+
+
+# ---------------------------------------------------------------------
+# Named Experiment Presets (deep-merged over the base keys above)
+# ---------------------------------------------------------------------
+experiments:
+  debug:
+    dataset: "mnist"
+    model: "smallcnn"
+    num_users: 4
+    frac: 1.0
+    global_rounds: 2
+    batch_size: 64
+    lr: 0.001
+    max_samples_per_client: 512
+    max_test_samples: 1024
+    smoke_test: true
+    method: "tca"
+
+  fedavg_debug:
+    method: "fedavg"
+    dataset: "mnist"
+    model: "smallcnn"
+    num_users: 4
+    frac: 1.0
+    global_rounds: 2
+    batch_size: 64
+    lr: 0.001
+    max_samples_per_client: 512
+    max_test_samples: 1024
+    smoke_test: true
+
+  fedavg:
+    method: "fedavg"
+
+  local_only:
+    method: "local_only"
+
+  pfedccg:
+    method: "pfedccg"
+    pfedccg:
+      alpha_base: 0.2
+      alpha_amp: 0.2
+      tau0: 25.0
+      tau_scale: 7.0
+      max_iters: 2000
+      proj_iters: 5
+      tol: 1.0e-10
+
+  pfedccg_debug:
+    method: "pfedccg"
+    dataset: "mnist"
+    model: "smallcnn"
+    num_users: 4
+    frac: 1.0
+    global_rounds: 2
+    batch_size: 64
+    lr: 0.001
+    max_samples_per_client: 512
+    max_test_samples: 1024
+    smoke_test: true
+    pfedccg:
+      alpha_base: 0.2
+      alpha_amp: 0.2
+      tau0: 25.0
+      tau_scale: 7.0
+      max_iters: 2000
+      proj_iters: 5
+      tol: 1.0e-10
+
+  tca_decoupled:
+
+    method: "tca"
+    tca:
+      mode: "decoupled"
+      cost: "update"
+      marginal: "hard"
+
+  tca_local:
+    method: "tca"
+    tca:
+      mode: "decoupled"
+      marginal: "none"
+      var_scale: 1.0e-6
+
+  tca_vs0.01:
+    method: "tca"
+    tca:
+      mode: "decoupled"
+      var_scale: 0.01
+
+  tca_vs0.1:
+    method: "tca"
+    tca:
+      mode: "decoupled"
+      var_scale: 0.1
+
+  tca_vs10:
+    method: "tca"
+    tca:
+      mode: "decoupled"
+      var_scale: 10.0
+
+  tca_feedback_uncal:
+    method: "tca"
+    tca:
+      mode: "feedback"
+      calibrate: false
+
+  tca_feedback_cal:
+    method: "tca"
+    tca:
+      mode: "feedback"
+      calibrate: true
+
+

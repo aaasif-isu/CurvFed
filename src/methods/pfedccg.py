@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from ..core.train_utils import weighted_average
+from .common import weighted_average
 
 
 def _normalize_prob_rows(d: np.ndarray, eps: float = 1e-12) -> np.ndarray:

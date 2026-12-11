@@ -1,22 +1,35 @@
-from .dataset import load_configured_datasets
+from .datasets import (
+    DATASET_SPECS,
+    ArrayDataset,
+    get_dataset_spec,
+    get_dataset_transforms,
+    load_raw_dataset,
+    materialize_test_loader,
+    resolve_dataset_dir,
+)
 from .partition import (
-    DatasetSplit,
-    build_generalized_test_indices,
-    compute_label_histograms_and_tv,
-    dataset_iid,
-    dataset_noniid_dirichlet,
-    partition_client_indices,
-    partition_personalized_test_indices,
+    SUPPORTED_PARTITIONS,
+    compute_tv_matrix,
+    partition_capped_dirichlet,
+    partition_dataset,
+    partition_dirichlet,
+    partition_iid,
 )
 
 __all__ = [
-    "load_configured_datasets",
-    "DatasetSplit",
-    "dataset_iid",
-    "dataset_noniid_dirichlet",
-    "partition_client_indices",
-    "compute_label_histograms_and_tv",
-    "partition_personalized_test_indices",
-    "build_generalized_test_indices",
+    "DATASET_SPECS",
+    "ArrayDataset",
+    "get_dataset_spec",
+    "get_dataset_transforms",
+    "load_raw_dataset",
+    "materialize_test_loader",
+    "resolve_dataset_dir",
+    "SUPPORTED_PARTITIONS",
+    "compute_tv_matrix",
+    "partition_capped_dirichlet",
+    "partition_dataset",
+    "partition_dirichlet",
+    "partition_iid",
 ]
+
 
