@@ -1,0 +1,43 @@
+# =====================================================================
+# Paper-Faithful pFedCCG Benchmark Configuration (CIFAR-10 / ResNet-10-GN)
+# Matches YinHonb/pFedCCG (ICML 2026) Table 1 (beta=0.2) exactly:
+#   - CIFAR-10, official ResNet-10 + GroupNorm (layers=(1,1,1,1), width=64)
+#   - Capped Dirichlet partitioning (50 clients, beta=0.2), 80/20 train/val
+#   - 50 comm rounds, 10 full local epochs/round, batch_size=64
+#   - SGD(lr=0.01, momentum=0.9, weight_decay=1e-5), seed=42
+#   - Official pFedCCG alpha schedule & 1-JS similarity; Head-ReOT eps=0.25
+# =====================================================================
+
+dataset: "cifar10"
+data_root: "data/CIFAR10"
+model: "resnet10_gn"
+num_classes: 10
+num_users: 50
+beta: 0.2
+train_val_ratio: 0.8
+seed: 42
+
+comm_rounds: 50
+local_epochs: 10
+batch_size: 64
+lr: 0.01
+momentum: 0.9
+weight_decay: 1.0e-5
+
+eval_every: 1                 # 1 = exact official running-best tracking every round
+device: "cuda"                # "auto", "cpu", or "cuda"
+num_threads: 4
+
+pfedccg:
+  alpha_base: 0.2
+  alpha_amp: 0.2
+  tau0: 25.0
+  tau_scale: 7.0
+  max_iters: 2000
+  proj_iters: 5
+  tol: 1.0e-10
+
+head_reot:
+  eps_reg: 0.25               # Unchanged
+
+output_root: "results/pfedccg_faithful_cifar10_n50_b0.2_r50_seed42"

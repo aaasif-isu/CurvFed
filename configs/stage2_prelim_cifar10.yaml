@@ -1,0 +1,71 @@
+# =====================================================================
+# Stage 2 Preliminary CIFAR-10 / ResNet-18 Benchmark Config
+# =====================================================================
+# Controlled 20-round GPU benchmark comparing:
+#   fedavg, local_only, pfedgraph, pfedccg, chi2_ot, rev_entropic_ot
+# =====================================================================
+
+dataset: "cifar10"
+model: "resnet18"
+num_users: 20
+frac: 1.0
+alpha: 0.1
+seed: 42
+
+global_rounds: 20
+optimizer: "sgd"
+lr: 0.01
+momentum: 0.9
+weight_decay: 0.0
+batch_size: 64
+local_steps: 20
+local_bn: true
+eval_every: 5
+device: "cuda"
+num_threads: 4
+
+max_samples_per_client: null
+max_test_samples: null
+
+chi2_ot:
+  gamma: 0.05
+  grad_probe_batches: 8
+
+rev_entropic_ot:
+  eps_reg: 0.25
+
+pfedgraph:
+  alpha: 0.8
+  lam: 0.01
+
+pfedccg:
+  alpha_base: 0.2
+  alpha_amp: 0.2
+  tau0: 25.0
+  tau_scale: 7.0
+  max_iters: 2000
+  proj_iters: 5
+  tol: 1.0e-10
+
+presets:
+  fedavg:
+    method: "fedavg"
+
+  local_only:
+    method: "local_only"
+
+  pfedgraph:
+    method: "pfedgraph"
+
+  pfedccg:
+    method: "pfedccg"
+
+  chi2_ot:
+    method: "chi2_ot"
+    chi2_ot:
+      gamma: 0.05
+
+  rev_entropic_ot:
+    method: "rev_entropic_ot"
+    rev_entropic_ot:
+      eps_reg: 0.25

@@ -16,15 +16,11 @@ def flatten_model_params(model: torch.nn.Module) -> np.ndarray:
 
 
 def FedAvg(w):
-    w_avg = copy.deepcopy(w[0])
-    for k in w_avg.keys():
-        if torch.is_floating_point(w_avg[k]):
-            for i in range(1, len(w)):
-                w_avg[k] += w[i][k]
-            w_avg[k] = torch.div(w_avg[k], len(w))
-        else:
-            w_avg[k] = w[0][k].clone()
-    return w_avg
+    """Uniform average over a list of model state_dicts."""
+    if len(w) == 0:
+        raise ValueError("FedAvg received an empty list of state_dicts.")
+    equal_weights = np.ones(len(w), dtype=np.float64)
+    return weighted_average(w, equal_weights)
 
 
 def weighted_average(state_dicts, weights):
@@ -34,6 +30,11 @@ def weighted_average(state_dicts, weights):
         raise ValueError(
             f"State dict count ({len(state_dicts)}) does not match weight count ({len(weights)})."
         )
+
+    expected_keys = set(state_dicts[0].keys())
+    for idx, state in enumerate(state_dicts[1:], start=1):
+        if set(state.keys()) != expected_keys:
+            raise ValueError(f"State dict at index {idx} has mismatched parameter/buffer keys.")
 
     weights_array = np.asarray(weights, dtype=np.float64)
     if np.any(weights_array < 0):
@@ -57,4 +58,5 @@ def weighted_average(state_dicts, weights):
             avg_state[key] = state_dicts[0][key].clone()
 
     return avg_state
+
 

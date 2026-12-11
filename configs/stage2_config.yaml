@@ -1,0 +1,98 @@
+# =====================================================================
+# Stage 2 Controlled Benchmark Configuration (configs/stage2_config.yaml)
+# =====================================================================
+# Preserves existing config.yaml and all original methods.
+# Supports explicit device selection: "auto", "cpu", or "cuda".
+# =====================================================================
+
+dataset: "cifar10"
+model: "resnet18"
+num_users: 20
+frac: 1.0
+alpha: 0.1
+seed: 42
+
+global_rounds: 100
+optimizer: "sgd"            # "sgd" (momentum=0.9) or "adam"
+lr: 0.01
+momentum: 0.9
+weight_decay: 0.0
+batch_size: 64
+local_steps: 20             # Equalized local steps/client/round (0 = 1 full epoch)
+local_bn: true              # Keep BatchNorm layers local for personalized methods
+eval_every: 1               # Evaluate all metrics every N rounds (always evaluates 0 and final)
+device: "auto"              # "auto", "cpu", or "cuda"
+num_threads: 4              # CPU thread cap when running on CPU
+
+max_samples_per_client: null
+max_test_samples: null
+
+# Reversible chi^2-OT parameters
+chi2_ot:
+  gamma: 0.05               # Sweep: 0.02, 0.05, 0.1, 0.2
+  grad_probe_batches: 8     # Max mini-batches per client for common-point gradient
+
+# pFedGraph parameters (Ye et al., ICML 2023)
+pfedgraph:
+  alpha: 0.8                # QP regularization weight ||w_i - rho||^2
+  lam: 0.01                 # Local cosine regularization weight
+
+# pFedCCG parameters (ICML 2026)
+pfedccg:
+  alpha_base: 0.2
+  alpha_amp: 0.2
+  tau0: 25.0
+  tau_scale: 7.0
+  max_iters: 2000
+  proj_iters: 5
+  tol: 1.0e-10
+
+presets:
+  fedavg:
+    method: "fedavg"
+
+  local_only:
+    method: "local_only"
+
+  pfedgraph:
+    method: "pfedgraph"
+
+  pfedccg:
+    method: "pfedccg"
+
+  chi2_ot_g0.02:
+    method: "chi2_ot"
+    chi2_ot:
+      gamma: 0.02
+
+  chi2_ot_g0.05:
+    method: "chi2_ot"
+    chi2_ot:
+      gamma: 0.05
+
+  chi2_ot_g0.1:
+    method: "chi2_ot"
+    chi2_ot:
+      gamma: 0.1
+
+  chi2_ot_g0.2:
+    method: "chi2_ot"
+    chi2_ot:
+      gamma: 0.2
+
+  smoke_cpu:
+    dataset: "mnist"
+    model: "smallcnn"
+    num_users: 4
+    frac: 1.0
+    alpha: 0.1
+    global_rounds: 2
+    batch_size: 64
+    local_steps: 2
+    lr: 0.01
+    device: "cpu"
+    max_samples_per_client: 256
+    max_test_samples: 512
+    chi2_ot:
+      gamma: 0.05
+      grad_probe_batches: 2

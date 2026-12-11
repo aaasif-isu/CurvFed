@@ -22,7 +22,17 @@ from configs.default_config import ExperimentConfig
 from src.core.client import Client
 from src.core.server import Server
 from src.core.train_utils import FedAvg, weighted_average
-from src.data.partition import dataset_iid, partition_client_indices
+from src.data.partition import (
+    build_generalized_test_indices,
+    dataset_iid,
+    partition_client_indices,
+)
+from src.methods.pfedccg import (
+    build_S_from_1_minus_js,
+    optimize_W_l2,
+    pfedccg_aggregate_models,
+    pfedccg_alpha_schedule,
+)
 from src.methods.tca import tca_aggregate_models
 from src.models import build_model
 
@@ -51,44 +61,121 @@ def test_weighted_average_equals_fedavg_for_equal_weights():
             assert torch.equal(weighted[key], expected_fedavg[key])
 
 
-def test_tca_aggregate_models_and_feedback_vs_decoupled_init():
-    """2. tca_aggregate_models and Server.get_client_init_state distinguish feedback vs decoupled mode."""
+def test_tca_aggregate_models_partial_participation_and_round_tracking():
+    """2. tca_aggregate_models maps active_users rows/columns accurately, preserves inactive
+    clients' personalized states, and tracks last_updated_round."""
     torch.manual_seed(42)
     cfg = ExperimentConfig(
         dataset="mnist",
         model="smallcnn",
-        num_users=2,
+        num_users=4,
         alpha=0.5,
         seed=42,
         global_rounds=1,
         local_epochs=1,
         learning_rate=0.01,
-        frac=1.0,
+        frac=0.5,
         batch_size=8,
         smoke_test=True,
     )
     device = torch.device("cpu")
     base_model = build_model(cfg).to(device)
-    server = Server(global_model=base_model, device=device, num_users=2)
+    server = Server(global_model=base_model, device=device, num_users=4)
+    assert server.last_updated_round == {0: 0, 1: 0, 2: 0, 3: 0}
 
-    w0 = {k: torch.zeros_like(v) for k, v in base_model.state_dict().items()}
-    w1 = {
+    init_pers_0 = copy.deepcopy(server.personalized_states[0])
+    init_pers_2 = copy.deepcopy(server.personalized_states[2])
+
+    # Only clients 1 and 3 are active in round 1
+    w1 = {k: torch.zeros_like(v) for k, v in base_model.state_dict().items()}
+    w3 = {
         k: (torch.ones_like(v) if torch.is_floating_point(v) else v.clone())
         for k, v in base_model.state_dict().items()
     }
-    A = np.array([[0.8, 0.2], [0.2, 0.8]], dtype=np.float64)
-    rho = np.array([0.5, 0.5], dtype=np.float64)
+    A = np.array([[0.8, 0.2], [0.1, 0.9]], dtype=np.float64)
+    rho = np.array([0.25, 0.75], dtype=np.float64)
 
-    w_glob, pers_by_id = tca_aggregate_models([w0, w1], A, rho, active_users=[0, 1])
-    server.update_from_tca(w_glob, pers_by_id)
+    w_glob, pers_by_id = tca_aggregate_models([w1, w3], A, rho, active_users=[1, 3])
+    assert set(pers_by_id.keys()) == {1, 3}
+    server.update_from_tca(w_glob, pers_by_id, round_num=1)
 
-    dec_init_0 = server.get_client_init_state(0, method="tca", tca_mode="decoupled")
-    fb_init_0 = server.get_client_init_state(0, method="tca", tca_mode="feedback")
+    # Active clients 1 and 3 updated at round 1; inactive clients 0 and 2 remain at round 0
+    assert server.last_updated_round == {0: 0, 1: 1, 2: 0, 3: 1}
+    for k in init_pers_0:
+        assert torch.equal(server.personalized_states[0][k], init_pers_0[k])
+        assert torch.equal(server.personalized_states[2][k], init_pers_2[k])
+
+    dec_init_1 = server.get_client_init_state(1, method="tca", tca_mode="decoupled")
+    fb_init_1 = server.get_client_init_state(1, method="tca", tca_mode="feedback")
+    fb_init_3 = server.get_client_init_state(3, method="tca", tca_mode="feedback")
 
     for k in w_glob:
         if torch.is_floating_point(w_glob[k]):
-            assert torch.allclose(dec_init_0[k], torch.full_like(w_glob[k], 0.5), atol=1e-6)
-            assert torch.allclose(fb_init_0[k], torch.full_like(w_glob[k], 0.2), atol=1e-6)
+            assert torch.allclose(dec_init_1[k], torch.full_like(w_glob[k], 0.75), atol=1e-6)
+            assert torch.allclose(fb_init_1[k], torch.full_like(w_glob[k], 0.2), atol=1e-6)
+            assert torch.allclose(fb_init_3[k], torch.full_like(w_glob[k], 0.9), atol=1e-6)
+
+
+def test_local_only_initialization_and_partial_participation():
+    """3. Local-Only initializes all clients from the same Round 0 model, retains each active
+    client's model across rounds without cross-client mixing, and preserves inactive clients' models."""
+    torch.manual_seed(42)
+    cfg = ExperimentConfig(
+        dataset="mnist",
+        model="smallcnn",
+        method="local_only",
+        num_users=4,
+        alpha=0.5,
+        seed=42,
+        global_rounds=2,
+        local_epochs=1,
+        learning_rate=0.01,
+        frac=0.5,
+        batch_size=8,
+        smoke_test=True,
+    )
+    device = torch.device("cpu")
+    base_model = build_model(cfg).to(device)
+    server = Server(global_model=base_model, device=device, num_users=4)
+
+    # At Round 0, all clients start from the identical initial model
+    init_states = [server.get_client_init_state(cid, method="local_only") for cid in range(4)]
+    for cid in range(4):
+        for k in server.global_state:
+            assert torch.equal(init_states[cid][k], server.global_state[k])
+
+    # Round 1: only clients 0 and 2 are active
+    w0_r1 = {
+        k: (torch.full_like(v, 2.0) if torch.is_floating_point(v) else v.clone())
+        for k, v in base_model.state_dict().items()
+    }
+    w2_r1 = {
+        k: (torch.full_like(v, 5.0) if torch.is_floating_point(v) else v.clone())
+        for k, v in base_model.state_dict().items()
+    }
+    server.update_from_local_only({0: w0_r1, 2: w2_r1}, round_num=1)
+
+    assert server.last_updated_round == {0: 1, 1: 0, 2: 1, 3: 0}
+
+    # Global state must remain untouched (no cross-client aggregation)
+    for k in server.global_state:
+        assert torch.equal(server.global_state[k], init_states[0][k])
+
+    # Round 2 initialization: active clients 0 and 2 start from their own Round-1 models;
+    # inactive clients 1 and 3 retain their untouched Round-0 models.
+    r2_init_0 = server.get_client_init_state(0, method="local_only")
+    r2_init_1 = server.get_client_init_state(1, method="local_only")
+    r2_init_2 = server.get_client_init_state(2, method="local_only")
+    r2_init_3 = server.get_client_init_state(3, method="local_only")
+
+    for k in server.global_state:
+        if torch.is_floating_point(server.global_state[k]):
+            assert torch.allclose(r2_init_0[k], torch.full_like(r2_init_0[k], 2.0))
+            assert torch.allclose(r2_init_2[k], torch.full_like(r2_init_2[k], 5.0))
+        assert torch.equal(r2_init_1[k], init_states[1][k])
+        assert torch.equal(r2_init_3[k], init_states[3][k])
+
+
 
 
 def test_baseline_global_model_changes_after_one_round_when_frac_less_than_one():
@@ -206,7 +293,8 @@ def test_load_and_save_yaml_config(tmp_path):
     # Default repo config.yaml must load cleanly
     assert DEFAULT_YAML_PATH.exists()
     default_cfg = load_config_from_yaml(DEFAULT_YAML_PATH)
-    assert default_cfg.method in ("baseline", "fedavg", "tca")
+    assert default_cfg.method in ("baseline", "fedavg", "local_only", "tca")
+
 
     # Custom YAML with specific parameters
     custom_yaml = tmp_path / "custom_exp.yaml"
@@ -269,6 +357,132 @@ tca:
     bad_yaml.write_text("non_existent_param: 42\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Unknown parameter"):
         load_config_from_yaml(bad_yaml)
+
+
+def test_build_generalized_test_indices_balanced_deterministic_and_rng_safe():
+    """6. build_generalized_test_indices constructs a class-balanced subset respecting
+    max_test_samples, is deterministic across methods/partitions, and preserves global RNG state."""
+    import random
+
+    test_labels = np.repeat(np.arange(10, dtype=np.int64), 1000)
+    random.seed(999)
+    np.random.seed(999)
+    torch.manual_seed(999)
+    py_before = random.getstate()
+    np_before = np.random.get_state()
+    torch_before = torch.get_rng_state()
+
+    idxs_a = build_generalized_test_indices(
+        test_labels, num_classes=10, seed=42, max_test_samples=1024
+    )
+    idxs_b = build_generalized_test_indices(
+        test_labels, num_classes=10, seed=42, max_test_samples=1024
+    )
+
+    assert idxs_a == idxs_b
+    assert len(idxs_a) == 1024
+    assert len(set(idxs_a)) == 1024
+    cls_counts = np.bincount(test_labels[idxs_a], minlength=10)
+    # 1024 across 10 classes -> four classes have 103 and six classes have 102
+    assert sorted(cls_counts.tolist()) == [102] * 6 + [103] * 4
+
+    # Global RNG states must remain untouched
+    assert random.getstate() == py_before
+    assert np.array_equal(np.random.get_state()[1], np_before[1])
+    assert torch.equal(torch.get_rng_state(), torch_before)
+
+
+def test_pfedccg_optimize_W_l2_constraints_and_similarity():
+    """7. pFedCCG optimize_W_l2 satisfies non-negativity, row-stochasticity, detailed balance
+    q_i W_ij = q_j W_ji, stationary distribution q^T W = q^T, and rewards label similarity."""
+    q = np.array([100.0, 200.0, 150.0, 250.0], dtype=np.float64)
+    q = q / q.sum()
+    d = np.array(
+        [
+            [0.9, 0.1, 0.0, 0.0],
+            [0.85, 0.15, 0.0, 0.0],
+            [0.0, 0.0, 0.9, 0.1],
+            [0.0, 0.0, 0.85, 0.15],
+        ],
+        dtype=np.float64,
+    )
+
+    S = build_S_from_1_minus_js(d)
+    assert S.shape == (4, 4)
+    assert np.allclose(S, S.T, atol=1e-12)
+    assert np.allclose(np.diag(S), 1.0, atol=1e-12)
+    assert np.all((S >= 0.0) & (S <= 1.0))
+    # Clients (0,1) and (2,3) have similar label distributions; cross-cluster pairs are disjoint
+    assert S[0, 1] > 0.9
+    assert S[0, 2] == pytest.approx(0.0, abs=1e-9)
+
+    alpha_0 = pfedccg_alpha_schedule(0)
+    alpha_25 = pfedccg_alpha_schedule(25)
+    alpha_50 = pfedccg_alpha_schedule(50)
+    assert 0.2 < alpha_0 < alpha_25 < alpha_50 < 0.4
+    assert alpha_25 == pytest.approx(0.3, abs=1e-12)
+
+    W = optimize_W_l2(q, d, alpha=alpha_25)
+    assert W.shape == (4, 4)
+    assert np.all(W >= -1e-9)
+    # Row-stochasticity: sum_j W_ij = 1
+    assert np.allclose(W.sum(axis=1), 1.0, atol=1e-6)
+    # Detailed balance: K_ij = q_i W_ij is symmetric
+    K = q[:, None] * W
+    assert np.allclose(K, K.T, atol=1e-5)
+    # Stationary distribution: q^T W = q^T
+    assert np.allclose(q @ W, q, atol=1e-5)
+    # Collaboration weight with similar client exceeds disjoint client
+    assert W[0, 1] > W[0, 2]
+    assert W[2, 3] > W[2, 0]
+
+
+def test_pfedccg_aggregate_models_and_server_update():
+    """8. pFedCCG model aggregation and Server.update_from_pfedccg update active clients'
+    personalized models while preserving inactive clients when frac < 1."""
+    torch.manual_seed(42)
+    cfg = ExperimentConfig(
+        dataset="mnist",
+        model="smallcnn",
+        num_users=4,
+        alpha=0.1,
+        seed=42,
+        global_rounds=1,
+        local_epochs=1,
+        learning_rate=0.01,
+        frac=0.5,
+        batch_size=8,
+        method="pfedccg",
+        smoke_test=True,
+    )
+    device = torch.device("cpu")
+    base_model = build_model(cfg).to(device)
+    server = Server(global_model=base_model, device=device, num_users=4)
+    init_pers_1 = copy.deepcopy(server.personalized_states[1])
+
+    w0 = {k: torch.zeros_like(v) for k, v in base_model.state_dict().items()}
+    w2 = {
+        k: (torch.ones_like(v) if torch.is_floating_point(v) else v.clone())
+        for k, v in base_model.state_dict().items()
+    }
+    q_active = np.array([0.4, 0.6], dtype=np.float64)
+    d_active = np.array([[0.9, 0.1], [0.1, 0.9]], dtype=np.float64)
+    W = optimize_W_l2(q_active, d_active, alpha=0.3)
+
+    w_glob, pers_by_id = pfedccg_aggregate_models(
+        [w0, w2], W, q_active, active_users=[0, 2]
+    )
+    server.update_from_pfedccg(w_glob, pers_by_id, round_num=1)
+
+    assert server.last_updated_round == {0: 1, 1: 0, 2: 1, 3: 0}
+    for k in init_pers_1:
+        assert torch.equal(server.personalized_states[1][k], init_pers_1[k])
+
+    init_next_0 = server.get_client_init_state(0, method="pfedccg")
+    for k in init_next_0:
+        assert torch.equal(init_next_0[k], server.personalized_states[0][k])
+
+
 
 
 

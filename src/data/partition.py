@@ -1,6 +1,6 @@
 import numpy as np
-import torch
 from torch.utils.data import Dataset
+
 
 
 class DatasetSplit(Dataset):
@@ -197,4 +197,86 @@ def partition_personalized_test_indices(
         client_test_idcs[i] = sampled_for_client
 
     return client_test_idcs
+
+
+def build_generalized_test_indices(
+    test_labels,
+    num_classes: int,
+    seed: int = 42,
+    max_test_samples=None,
+):
+    """Construct a shared, approximately class-balanced test subset deterministically from `seed`.
+
+    This function is independent of client training partitions, alpha, num_users, and method,
+    and uses a dedicated local NumPy Generator so global RNG states are never modified.
+    """
+    test_labels = np.asarray(test_labels, dtype=np.int64)
+    n_total = int(len(test_labels))
+    if n_total == 0:
+        return []
+    if num_classes <= 0:
+        raise ValueError("num_classes must be positive.")
+
+    target_total = (
+        min(n_total, int(max_test_samples))
+        if max_test_samples is not None
+        else n_total
+    )
+    if target_total <= 0:
+        raise ValueError("max_test_samples must be positive when provided.")
+
+    rng = np.random.default_rng(int(seed) + 999)
+    class_indices = {
+        c: np.where(test_labels == c)[0] for c in range(num_classes)
+    }
+    avail = np.array([len(class_indices[c]) for c in range(num_classes)], dtype=np.int64)
+
+    # Water-filling stratified allocation across classes so class counts are as balanced
+    # as possible while respecting per-class availability and summing to `target_total`.
+    alloc = np.zeros(num_classes, dtype=np.int64)
+    remaining = int(min(target_total, int(avail.sum())))
+
+    while remaining > 0:
+        eligible = [c for c in range(num_classes) if alloc[c] < avail[c]]
+        if not eligible:
+            break
+        k = len(eligible)
+        base = remaining // k
+        rem = remaining % k
+        if base == 0:
+            for c in eligible[:rem]:
+                alloc[c] += 1
+            remaining = 0
+            break
+
+        added = 0
+        for idx, c in enumerate(eligible):
+            want = base + (1 if idx < rem else 0)
+            give = int(min(want, int(avail[c] - alloc[c])))
+            alloc[c] += give
+            added += give
+        if added <= 0:
+            break
+        remaining -= added
+
+    sampled_indices = []
+    for c in range(num_classes):
+        n_c = int(alloc[c])
+        if n_c > 0:
+            chosen_c = rng.choice(class_indices[c], size=n_c, replace=False)
+            sampled_indices.extend(int(x) for x in chosen_c.tolist())
+
+    # If any labels fell outside 0..num_classes-1 and remaining > 0, top up from remaining pool
+    if len(sampled_indices) < target_total:
+        chosen_set = set(sampled_indices)
+        leftover = np.array(
+            [idx for idx in range(n_total) if idx not in chosen_set], dtype=np.int64
+        )
+        need = min(target_total - len(sampled_indices), len(leftover))
+        if need > 0:
+            extra = rng.choice(leftover, size=int(need), replace=False)
+            sampled_indices.extend(int(x) for x in extra.tolist())
+
+    return sorted(sampled_indices)
+
 

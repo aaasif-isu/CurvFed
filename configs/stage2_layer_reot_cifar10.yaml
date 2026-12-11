@@ -1,0 +1,106 @@
+# =====================================================================
+# Stage 2 Layer-ReOT (chi^2) Short CIFAR-10 / ResNet-18 Experiment
+# =====================================================================
+# 20 clients, Dirichlet alpha=0.1, 10 rounds, 20 local steps, seed=42,
+# eval_every=5, 1 GPU (CPU-compatible via --device cpu).
+# Note: Single global gamma is a practical approximation to the
+# theoretically block-dependent normalized variance coefficient gamma_l.
+# =====================================================================
+
+dataset: "cifar10"
+model: "resnet18"
+num_users: 20
+frac: 1.0
+alpha: 0.1
+seed: 42
+
+global_rounds: 10
+optimizer: "sgd"
+lr: 0.01
+momentum: 0.9
+weight_decay: 0.0
+batch_size: 64
+local_steps: 20
+local_bn: true
+eval_every: 5
+device: "cuda"
+num_threads: 4
+
+max_samples_per_client: null
+max_test_samples: null
+
+layer_reot:
+  gamma: 0.05
+
+head_bv:
+  gamma: 0.05
+
+head_reot:
+  eps_reg: 0.25
+
+chi2_ot:
+  gamma: 0.05
+  grad_probe_batches: 8
+
+rev_entropic_ot:
+  eps_reg: 0.25
+
+pfedgraph:
+  alpha: 0.8
+  lam: 0.01
+
+pfedccg:
+  alpha_base: 0.2
+  alpha_amp: 0.2
+  tau0: 25.0
+  tau_scale: 7.0
+  max_iters: 2000
+  proj_iters: 5
+  tol: 1.0e-10
+
+presets:
+  fedavg:
+    method: "fedavg"
+
+  fedavg_ft:
+    method: "fedavg_ft"
+
+  fedrep:
+    method: "fedrep"
+
+  local_only:
+    method: "local_only"
+
+  pfedgraph:
+    method: "pfedgraph"
+
+  pfedccg:
+    method: "pfedccg"
+
+  pfedccg_cosine:
+    method: "pfedccg_cosine"
+
+  chi2_ot:
+    method: "chi2_ot"
+    chi2_ot:
+      gamma: 0.05
+
+  rev_entropic_ot:
+    method: "rev_entropic_ot"
+    rev_entropic_ot:
+      eps_reg: 0.25
+
+  layer_reot:
+    method: "layer_reot"
+    layer_reot:
+      gamma: 0.05
+
+  head_bv:
+    method: "head_bv"
+    head_bv:
+      gamma: 0.05
+
+  head_reot:
+    method: "head_reot"
+    head_reot:
+      eps_reg: 0.25

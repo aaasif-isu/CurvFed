@@ -22,8 +22,11 @@ ModelName = Literal["resnet18", "charlstm", "smallcnn"]
 MethodName = Literal[
     "baseline",
     "fedavg",
+    "local_only",
     "tca",
+    "pfedccg",
 ]
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_YAML_PATH = REPO_ROOT / "config.yaml"
@@ -55,6 +58,15 @@ TCA_KAPPA_TARGET: Union[str, float] = os.getenv("TCA_KAPPA_TARGET", "auto").stri
 TCA_VAR_SCALE = float(os.getenv("TCA_VAR_SCALE", os.getenv("TCA_REG", "1.0")))
 TCA_TAU = float(os.getenv("TCA_TAU", "1.0"))
 TCA_REG = TCA_VAR_SCALE  # deprecated alias
+
+# pFedCCG reference controls (ICML 2026)
+PFEDCCG_ALPHA_BASE = float(os.getenv("PFEDCCG_ALPHA_BASE", "0.2"))
+PFEDCCG_ALPHA_AMP = float(os.getenv("PFEDCCG_ALPHA_AMP", "0.2"))
+PFEDCCG_TAU0 = float(os.getenv("PFEDCCG_TAU0", "25.0"))
+PFEDCCG_TAU_SCALE = float(os.getenv("PFEDCCG_TAU_SCALE", "7.0"))
+PFEDCCG_MAX_ITERS = int(os.getenv("PFEDCCG_MAX_ITERS", "2000"))
+PFEDCCG_PROJ_ITERS = int(os.getenv("PFEDCCG_PROJ_ITERS", "5"))
+PFEDCCG_TOL = float(os.getenv("PFEDCCG_TOL", "1e-10"))
 
 
 
@@ -112,6 +124,13 @@ class ExperimentConfig:
     tca_kappa_target: Union[str, float] = TCA_KAPPA_TARGET
     tca_var_scale: float = TCA_VAR_SCALE
     tca_tau: float = TCA_TAU
+    pfedccg_alpha_base: float = PFEDCCG_ALPHA_BASE
+    pfedccg_alpha_amp: float = PFEDCCG_ALPHA_AMP
+    pfedccg_tau0: float = PFEDCCG_TAU0
+    pfedccg_tau_scale: float = PFEDCCG_TAU_SCALE
+    pfedccg_max_iters: int = PFEDCCG_MAX_ITERS
+    pfedccg_proj_iters: int = PFEDCCG_PROJ_ITERS
+    pfedccg_tol: float = PFEDCCG_TOL
     experiment: str = "none"
 
 
@@ -154,12 +173,15 @@ def _validate(cfg: ExperimentConfig) -> None:
     valid_methods = {
         "baseline",
         "fedavg",
+        "local_only",
         "tca",
+        "pfedccg",
     }
     if cfg.method.lower() not in valid_methods:
         raise ValueError(
             f"Unsupported method: {cfg.method}. Valid methods: {sorted(valid_methods)}"
         )
+
     valid_pairs = {
         ("cifar10", "resnet18"),
         ("mnist", "resnet18"),
@@ -199,6 +221,14 @@ def _validate(cfg: ExperimentConfig) -> None:
         raise ValueError("tca_var_scale must be strictly positive.")
     if cfg.tca_tau <= 0:
         raise ValueError("tca_tau must be strictly positive.")
+    if cfg.pfedccg_max_iters <= 0:
+        raise ValueError("pfedccg_max_iters must be strictly positive.")
+    if cfg.pfedccg_proj_iters <= 0:
+        raise ValueError("pfedccg_proj_iters must be strictly positive.")
+    if cfg.pfedccg_tol <= 0:
+        raise ValueError("pfedccg_tol must be strictly positive.")
+    if cfg.pfedccg_tau_scale <= 0:
+        raise ValueError("pfedccg_tau_scale must be strictly positive.")
     if isinstance(cfg.tca_kappa_target, str):
         if cfg.tca_kappa_target.strip().lower() != "auto":
             try:
@@ -285,6 +315,13 @@ _YAML_KEY_ALIASES = {
     "tca.reg": "tca_var_scale",
     "tca_reg": "tca_var_scale",
     "tca.tau": "tca_tau",
+    "pfedccg.alpha_base": "pfedccg_alpha_base",
+    "pfedccg.alpha_amp": "pfedccg_alpha_amp",
+    "pfedccg.tau0": "pfedccg_tau0",
+    "pfedccg.tau_scale": "pfedccg_tau_scale",
+    "pfedccg.max_iters": "pfedccg_max_iters",
+    "pfedccg.proj_iters": "pfedccg_proj_iters",
+    "pfedccg.tol": "pfedccg_tol",
 }
 
 
@@ -301,7 +338,10 @@ def _deep_merge_dicts(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[st
     return merged
 
 
-def load_config_from_yaml(yaml_path: Union[str, os.PathLike] = DEFAULT_YAML_PATH) -> ExperimentConfig:
+def load_config_from_yaml(
+    yaml_path: Union[str, os.PathLike] = DEFAULT_YAML_PATH,
+    experiment_override: Optional[str] = None,
+) -> ExperimentConfig:
     """Load an `ExperimentConfig` from a YAML file with preset resolution (`experiment` + `experiments`)."""
     path = Path(yaml_path)
     if not path.exists():
@@ -319,6 +359,8 @@ def load_config_from_yaml(yaml_path: Union[str, os.PathLike] = DEFAULT_YAML_PATH
         raise ValueError(f"'experiments' in {path} must be a mapping of preset names to dicts.")
 
     raw_exp = raw_data.pop("experiment", None)
+    if experiment_override is not None:
+        raw_exp = experiment_override
     selected_exp = "" if raw_exp is None else str(raw_exp).strip()
 
     if selected_exp and selected_exp.lower() not in ("none", "null"):
@@ -348,6 +390,13 @@ def load_config_from_yaml(yaml_path: Union[str, os.PathLike] = DEFAULT_YAML_PATH
                     raise ValueError(f"Unknown TCA sub-parameter 'tca.{sub_k}' in {path}.")
                 normalized[mapped_sub] = sub_v
             continue
+        if raw_k == "pfedccg" and isinstance(v, dict):
+            for sub_k, sub_v in v.items():
+                mapped_sub = _YAML_KEY_ALIASES.get(f"pfedccg.{str(sub_k).strip().lower()}")
+                if mapped_sub is None:
+                    raise ValueError(f"Unknown pFedCCG sub-parameter 'pfedccg.{sub_k}' in {path}.")
+                normalized[mapped_sub] = sub_v
+            continue
         key = _YAML_KEY_ALIASES.get(raw_k, raw_k)
         if key not in valid_field_names:
             raise ValueError(
@@ -374,6 +423,7 @@ def load_config_from_yaml(yaml_path: Union[str, os.PathLike] = DEFAULT_YAML_PATH
     for int_key in (
         "num_users", "seed", "global_rounds", "local_epochs", "batch_size",
         "shakespeare_sequence_length", "charlstm_embed_dim", "charlstm_hidden_size", "charlstm_num_layers",
+        "pfedccg_max_iters", "pfedccg_proj_iters",
     ):
         if int_key in normalized and normalized[int_key] is not None:
             normalized[int_key] = int(normalized[int_key])
@@ -389,6 +439,11 @@ def load_config_from_yaml(yaml_path: Union[str, os.PathLike] = DEFAULT_YAML_PATH
         "shakespeare_train_fraction",
         "tca_var_scale",
         "tca_tau",
+        "pfedccg_alpha_base",
+        "pfedccg_alpha_amp",
+        "pfedccg_tau0",
+        "pfedccg_tau_scale",
+        "pfedccg_tol",
     ):
         if float_key in normalized and normalized[float_key] is not None:
             normalized[float_key] = float(normalized[float_key])
@@ -411,6 +466,9 @@ def load_config_from_yaml(yaml_path: Union[str, os.PathLike] = DEFAULT_YAML_PATH
                 "output_dir", "save_excel", "seed",
                 "tca_mode", "tca_cost", "tca_marginal", "tca_calibrate",
                 "tca_kappa_target", "tca_var_scale", "tca_tau",
+                "pfedccg_alpha_base", "pfedccg_alpha_amp", "pfedccg_tau0",
+                "pfedccg_tau_scale", "pfedccg_max_iters", "pfedccg_proj_iters",
+                "pfedccg_tol",
             )
             if k in normalized
         }
@@ -430,6 +488,10 @@ def load_config_from_yaml(yaml_path: Union[str, os.PathLike] = DEFAULT_YAML_PATH
         tca_mode=TCA_MODE, tca_cost=TCA_COST, tca_marginal=TCA_MARGINAL,
         tca_calibrate=TCA_CALIBRATE, tca_kappa_target=TCA_KAPPA_TARGET,
         tca_var_scale=TCA_VAR_SCALE, tca_tau=TCA_TAU,
+        pfedccg_alpha_base=PFEDCCG_ALPHA_BASE, pfedccg_alpha_amp=PFEDCCG_ALPHA_AMP,
+        pfedccg_tau0=PFEDCCG_TAU0, pfedccg_tau_scale=PFEDCCG_TAU_SCALE,
+        pfedccg_max_iters=PFEDCCG_MAX_ITERS, pfedccg_proj_iters=PFEDCCG_PROJ_ITERS,
+        pfedccg_tol=PFEDCCG_TOL,
     )
     cfg = replace(base_defaults, **normalized)
     _validate(cfg)

@@ -15,11 +15,13 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from src.methods.tca import (
     build_cost_matrix,
     build_variance_vector,
+    compute_tca_diagnostics,
     estimate_q,
     lazy_calibrate,
     plan_curvature,
     solve_tca_plan,
 )
+
 
 
 def test_build_cost_matrix_median_normalization():
@@ -252,6 +254,58 @@ def test_spec_lazy_calibrate_cases():
     assert beta_q81 == pytest.approx(expected_beta, abs=1e-6)
     assert beta_q81 == pytest.approx(0.2267, abs=1e-4)
     assert np.allclose(A_q81, (1.0 - expected_beta) * np.eye(2) + expected_beta * A, atol=1e-9)
+
+
+def test_compute_tca_diagnostics_spearman_and_undefined_handling():
+    """15. compute_tca_diagnostics computes Spearman correlations over unique off-diagonal pairs,
+    reports whether high collaboration weights align with similar label distributions, and
+    explicitly handles constant / undefined correlation cases."""
+    deltas = [
+        np.array([0.0, 0.0]),
+        np.array([0.1, 0.0]),
+        np.array([2.0, 0.0]),
+        np.array([2.1, 0.0]),
+    ]
+    D_norm, D_raw = build_cost_matrix("update", deltas=deltas, return_raw=True)
+    A = solve_tca_plan(D_norm ** 2, v=np.full(4, 0.5), rho=np.full(4, 0.25), marginal="hard")
+
+    # Full 6x6 TV matrix sliced to active clients [1, 2, 4, 5]
+    full_tv = np.full((6, 6), 0.8, dtype=np.float64)
+    np.fill_diagonal(full_tv, 0.0)
+    full_tv[1, 2] = full_tv[2, 1] = 0.05
+    full_tv[4, 5] = full_tv[5, 4] = 0.08
+    active_users = [1, 2, 4, 5]
+    tv_active = full_tv[np.ix_(active_users, active_users)]
+
+    diag = compute_tca_diagnostics(
+        D_raw=D_raw,
+        D_norm=D_norm,
+        tv_active=tv_active,
+        A=A,
+        active_users=active_users,
+    )
+    assert diag["active_clients"] == [1, 2, 4, 5]
+    assert diag["num_unique_pairs"] == 6
+    assert diag["spearman_update_tv_status"] == "ok"
+    assert diag["spearman_update_tv_rho"] > 0.5
+    assert diag["spearman_weight_tv_rho"] < -0.5
+    assert diag["spearman_weight_label_sim_rho"] > 0.5
+    assert diag["weighted_offdiag_tv"] < diag["mean_offdiag_tv"]
+    assert diag["high_weight_similar_labels"] is True
+
+    # Constant TV matrix -> undefined Spearman correlation handled explicitly without error
+    tv_const = np.ones((4, 4), dtype=np.float64) - np.eye(4, dtype=np.float64)
+    diag_const = compute_tca_diagnostics(
+        D_raw=D_raw,
+        D_norm=D_norm,
+        tv_active=tv_const,
+        A=A,
+        active_users=active_users,
+    )
+    assert np.isnan(diag_const["spearman_update_tv_rho"])
+    assert diag_const["spearman_update_tv_status"] == "constant_input"
+    assert diag_const["high_weight_similar_labels"] == "undefined"
+
 
 
 
